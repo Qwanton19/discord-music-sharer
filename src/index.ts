@@ -1,7 +1,9 @@
 import express from 'express';
 import { verifyKey } from 'discord-interactions';
 import { InteractionType, InteractionResponseType, MessageFlags } from 'discord-api-types/v10';
-import { searchSong } from './music-search';
+import { searchSong, searchFromLinkedSong, isRealLink } from './music-search';
+import { resolveLink, isLink } from './link-resolver';
+import { getAccessToken } from './services/spotify';
 import { buildSongEmbed, buildSelectionMessage, buildNoResultsMessage, buildServiceUnavailableMessage } from './embeds';
 import { Song, MusicService } from './types';
 import 'dotenv/config';
@@ -99,18 +101,40 @@ async function handleShareMusic(interaction: any, username: string, res: any) {
 
   const token = interaction.token;
   const appId = process.env.DISCORD_APP_ID;
+  const pastedLink = isLink(songTitle);
+
+  if (!pastedLink && !artistName) {
+    res.json({
+      type: InteractionResponseType.ChannelMessageWithSource,
+      data: {
+        content: '❌ Add an artist, or paste a Spotify, Apple Music, or YouTube Music song link.',
+        flags: MessageFlags.Ephemeral
+      }
+    });
+    return;
+  }
+
+  // Acknowledge right away so slow searches never hit Discord's 3 second limit
+  res.json({ type: InteractionResponseType.DeferredChannelMessageWithSource });
 
   try {
-    const songs = await searchSong(songTitle, artistName);
+    let songs: Song[];
+
+    if (pastedLink) {
+      const resolved = await resolveLink(songTitle);
+      if (!resolved) {
+        await replyEphemeral(appId, token, {
+          content: "❌ Couldn't read that link. Make sure it's a Spotify, Apple Music, or YouTube Music song link."
+        });
+        return;
+      }
+      songs = [await searchFromLinkedSong(resolved.song, resolved.service)];
+    } else {
+      songs = await searchSong(songTitle, artistName);
+    }
 
     if (songs.length === 0) {
-      res.json({
-        type: InteractionResponseType.ChannelMessageWithSource,
-        data: {
-          ...buildNoResultsMessage(`${songTitle}${artistName ? ` by ${artistName}` : ''}`),
-          flags: MessageFlags.Ephemeral
-        }
-      });
+      await replyEphemeral(appId, token, buildNoResultsMessage(`${songTitle}${artistName ? ` by ${artistName}` : ''}`));
       return;
     }
 
@@ -119,13 +143,7 @@ async function handleShareMusic(interaction: any, username: string, res: any) {
       const hasServiceLink = getServiceLink(song, service);
 
       if (!hasServiceLink) {
-        res.json({
-          type: InteractionResponseType.ChannelMessageWithSource,
-          data: {
-            ...buildServiceUnavailableMessage(song, service as MusicService),
-            flags: MessageFlags.Ephemeral
-          }
-        });
+        await replyEphemeral(appId, token, buildServiceUnavailableMessage(song, service as MusicService));
         return;
       }
     }
@@ -133,34 +151,23 @@ async function handleShareMusic(interaction: any, username: string, res: any) {
     if (songs.length === 1 || (artistName && songs.length > 0)) {
       const song = songs[0];
       const response = buildSongEmbed(song, username);
-      
-      res.json({
-        type: InteractionResponseType.ChannelMessageWithSource,
-        data: {
-          content: `🎵 **${username}** shared a song!`,
-          ...response
-        }
+
+      await editOriginalResponse(appId, token, {
+        content: `🎵 **${username}** shared a song!`,
+        ...response
       });
       return;
     }
 
-    res.json({
-      type: InteractionResponseType.DeferredChannelMessageWithSource,
-      data: { flags: MessageFlags.Ephemeral }
-    });
-
     const selectionMessage = buildSelectionMessage(songs.slice(0, 3), username, channel_id || '', token);
+    await deleteOriginalResponse(appId, token);
     await sendEphemeralFollowUp(token, appId, selectionMessage);
 
   } catch (error) {
     console.error('Error in handleShareMusic:', error);
-    res.json({
-      type: InteractionResponseType.ChannelMessageWithSource,
-      data: {
-        content: 'An error occurred while searching for songs. Please try again.',
-        flags: MessageFlags.Ephemeral
-      }
-    });
+    await replyEphemeral(appId, token, {
+      content: 'An error occurred while searching for songs. Please try again.'
+    }).catch(e => console.error('Failed to send error message:', e));
   }
 }
 
@@ -209,7 +216,8 @@ async function handleSongSelection(interaction: any, customId: string, res: any)
   }
 }
 
-function getServiceLink(song: any, service: string): string | undefined {
+function getServiceLink(song: Song, service: string): string | undefined {
+  if (!isRealLink(song, service as MusicService)) return undefined;
   switch (service) {
     case 'spotify': return song.spotifyUrl;
     case 'apple': return song.appleMusicUrl;
@@ -225,6 +233,34 @@ async function sendEphemeralFollowUp(token: string, appId: string | undefined, d
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...data, flags: MessageFlags.Ephemeral })
   });
+}
+
+async function editOriginalResponse(appId: string | undefined, token: string, data: any) {
+  const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
+  const response = await fetch(url, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+
+  if (!response.ok) {
+    console.error('Edit original response failed:', response.status, await response.text());
+  }
+}
+
+async function deleteOriginalResponse(appId: string | undefined, token: string) {
+  const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
+  const response = await fetch(url, { method: 'DELETE' });
+
+  if (!response.ok) {
+    console.error('Delete original response failed:', response.status, await response.text());
+  }
+}
+
+// The deferred reply is public, so swap it for a private message
+async function replyEphemeral(appId: string | undefined, token: string, data: any) {
+  await deleteOriginalResponse(appId, token);
+  await sendEphemeralFollowUp(token, appId, data);
 }
 
 async function sendWebhookMessage(appId: string | undefined, token: string, data: any) {
@@ -247,6 +283,22 @@ app.get('/health', (req, res) => {
 });
 
 const PORT = parseInt(process.env.PORT || '3000');
-app.listen(PORT, () => console.log(`Discord Music Sharer running on port ${PORT}`));
+app.listen(PORT, () => {
+  console.log(`Discord Music Sharer running on port ${PORT}`);
+  getAccessToken().catch(e => console.error('Spotify warm-up failed:', e));
+});
+
+// Render's free tier sleeps after 15 minutes without traffic; pinging our own
+// public URL keeps it awake so the first command after a quiet period works
+const KEEP_ALIVE_URL = process.env.RENDER_EXTERNAL_URL;
+const KEEP_ALIVE_INTERVAL = 10 * 60 * 1000;
+
+if (KEEP_ALIVE_URL) {
+  setInterval(() => {
+    fetch(`${KEEP_ALIVE_URL}/health`)
+      .then(r => console.log(`Keep-alive ping: ${r.status}`))
+      .catch(e => console.error('Keep-alive ping failed:', e));
+  }, KEEP_ALIVE_INTERVAL);
+}
 
 export default app;

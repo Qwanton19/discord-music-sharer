@@ -2,7 +2,26 @@ import { Song } from '../types';
 
 let cachedToken: { token: string; expiresAt: number } | null = null;
 
-async function getAccessToken(): Promise<string> {
+interface SpotifyTrack {
+  name: string;
+  artists: Array<{ name: string }>;
+  album: { name: string; images: Array<{ url: string }> };
+  external_ids?: { isrc?: string };
+  external_urls: { spotify: string };
+}
+
+function mapTrack(track: SpotifyTrack): Song {
+  return {
+    title: track.name,
+    artist: track.artists.map(a => a.name).join(', '),
+    album: track.album.name,
+    albumArt: track.album.images[0]?.url,
+    isrc: track.external_ids?.isrc,
+    spotifyUrl: track.external_urls.spotify
+  };
+}
+
+export async function getAccessToken(): Promise<string> {
   const clientId = process.env.SPOTIFY_CLIENT_ID;
   const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
 
@@ -55,30 +74,32 @@ export async function searchSpotify(query: string, limit: number = 10): Promise<
       throw new Error(`Spotify search failed: ${response.statusText}`);
     }
 
-    const data = await response.json() as {
-      tracks: {
-        items: Array<{
-          name: string;
-          artists: Array<{ name: string }>;
-          album: { name: string; images: Array<{ url: string }> };
-          external_ids?: { isrc?: string };
-          external_urls: { spotify: string };
-        }>;
-      };
-    };
+    const data = await response.json() as { tracks: { items: SpotifyTrack[] } };
 
     console.log(`Spotify found ${data.tracks.items.length} results for "${query}"`);
 
-    return data.tracks.items.map((track): Song => ({
-      title: track.name,
-      artist: track.artists.map(a => a.name).join(', '),
-      album: track.album.name,
-      albumArt: track.album.images[0]?.url,
-      isrc: track.external_ids?.isrc,
-      spotifyUrl: track.external_urls.spotify
-    }));
+    return data.tracks.items.map(mapTrack);
   } catch (error) {
     console.error('Spotify search error:', error);
     return [];
+  }
+}
+
+export async function getSpotifyTrack(trackId: string): Promise<Song | null> {
+  try {
+    const token = await getAccessToken();
+    const response = await fetch(`https://api.spotify.com/v1/tracks/${encodeURIComponent(trackId)}`, {
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+
+    if (!response.ok) {
+      console.log(`Spotify: Track lookup failed with status ${response.status}`);
+      return null;
+    }
+
+    return mapTrack(await response.json() as SpotifyTrack);
+  } catch (error) {
+    console.error('Spotify track lookup error:', error);
+    return null;
   }
 }

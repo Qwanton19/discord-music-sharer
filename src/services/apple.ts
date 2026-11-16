@@ -24,6 +24,14 @@ function normalizeText(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
 }
 
+// Exact title matches first so variants (live, remix) don't win the merge
+function exactTitlesFirst(songs: Song[], songTitle: string): Song[] {
+  const target = normalizeText(songTitle);
+  return [...songs].sort((a, b) =>
+    Number(normalizeText(b.title) === target) - Number(normalizeText(a.title) === target)
+  );
+}
+
 function titleMatches(title1: string, title2: string): boolean {
   const t1 = normalizeText(title1);
   const t2 = normalizeText(title2);
@@ -37,20 +45,87 @@ function artistContains(trackArtist: string, searchArtist: string): boolean {
   return a1 === a2 || a1.includes(a2) || a2.includes(a1);
 }
 
-export async function searchAppleMusic(songTitle: string, artistName: string, limit: number = 100): Promise<Song[]> {
+function mapTrack(track: ITunesTrack): Song {
+  return {
+    title: track.trackName,
+    artist: track.artistName,
+    album: track.collectionName,
+    albumArt: track.artworkUrl100,
+    isrc: track.isrc,
+    appleMusicUrl: track.trackViewUrl.replace('&uo=4', '')
+  };
+}
+
+async function searchByArtistCatalog(artistName: string, limit: number): Promise<Song[]> {
+  const artistId = await findArtistId(artistName);
+  if (!artistId) {
+    console.log(`Apple Music: Artist "${artistName}" not found`);
+    return [];
+  }
+  console.log(`Apple Music: Found artist ID ${artistId}`);
+
+  const songs = await getSongsByArtist(artistId, limit);
+  console.log(`Apple Music: Artist has ${songs.length} songs`);
+  return songs;
+}
+
+export async function searchAppleTerm(term: string, limit: number = 25): Promise<Song[]> {
   try {
-    console.log(`Apple Music: Searching for "${songTitle}" by "${artistName}"`);
-    
-    const artistId = await findArtistId(artistName);
-    if (!artistId) {
-      console.log(`Apple Music: Artist "${artistName}" not found`);
+    const response = await fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&entity=song&limit=${limit}`
+    );
+
+    if (!response.ok) {
+      console.log(`Apple Music: Term search failed with status ${response.status}`);
       return [];
     }
-    console.log(`Apple Music: Found artist ID ${artistId}`);
 
-    const songs = await getSongsByArtist(artistId, limit);
-    console.log(`Apple Music: Artist has ${songs.length} songs`);
-    
+    const data = await response.json() as ITunesSearchResponse;
+    return (data.results || [])
+      .filter((track: ITunesTrack) => track.wrapperType === 'track')
+      .map(mapTrack);
+  } catch (error) {
+    console.error('Apple Music term search error:', error);
+    return [];
+  }
+}
+
+export async function getAppleTrack(trackId: string, country: string = 'us'): Promise<Song | null> {
+  try {
+    const response = await fetch(
+      `https://itunes.apple.com/lookup?id=${encodeURIComponent(trackId)}&country=${encodeURIComponent(country)}&entity=song`
+    );
+
+    if (!response.ok) {
+      console.log(`Apple Music: Track lookup failed with status ${response.status}`);
+      return null;
+    }
+
+    const data = await response.json() as ITunesSearchResponse;
+    const track = (data.results || []).find((t: ITunesTrack) => t.wrapperType === 'track');
+    return track ? mapTrack(track) : null;
+  } catch (error) {
+    console.error('Apple Music track lookup error:', error);
+    return null;
+  }
+}
+
+export async function searchAppleMusic(songTitle: string, artistName: string, limit: number = 200): Promise<Song[]> {
+  try {
+    console.log(`Apple Music: Searching for "${songTitle}" by "${artistName}"`);
+
+    const [termSongs, catalogSongs] = await Promise.all([
+      searchAppleTerm(`${songTitle} ${artistName}`.trim()),
+      searchByArtistCatalog(artistName, limit)
+    ]);
+
+    const seenUrls = new Set<string>();
+    const songs = [...termSongs, ...catalogSongs].filter(song => {
+      if (!song.appleMusicUrl || seenUrls.has(song.appleMusicUrl)) return false;
+      seenUrls.add(song.appleMusicUrl);
+      return true;
+    });
+
     let filteredCount = 0;
     const filtered = songs.filter(song => {
       const titleMatch = titleMatches(song.title, songTitle);
@@ -66,7 +141,7 @@ export async function searchAppleMusic(songTitle: string, artistName: string, li
     }
     console.log(`Apple Music: Found ${filtered.length} matching songs`);
     
-    return filtered;
+    return exactTitlesFirst(filtered, songTitle);
   } catch (error) {
     console.error('Apple Music search error:', error);
     return [];
@@ -127,12 +202,5 @@ async function getSongsByArtist(artistId: number, limit: number): Promise<Song[]
 
   return data.results
     .filter((track: ITunesTrack) => track.wrapperType === 'track')
-    .map((track: ITunesTrack): Song => ({
-      title: track.trackName,
-      artist: track.artistName,
-      album: track.collectionName,
-      albumArt: track.artworkUrl100,
-      isrc: track.isrc,
-      appleMusicUrl: track.trackViewUrl.replace('&uo=4', '')
-    }));
+    .map(mapTrack);
 }

@@ -9,4 +9,5 @@ export interface Song {
   spotifyUrl?: string;
   youtubeMusicUrl?: string;
   appleMusicUrl?: string;
+  searchFallbacks?: MusicService[];
 }

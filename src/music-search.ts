@@ -1,7 +1,7 @@
 import { Song, MusicService } from './types';
 import { searchSpotify } from './services/spotify';
-import { searchYouTubeMusic } from './services/youtube';
-import { searchAppleMusic } from './services/apple';
+import { searchYouTubeMusic, searchYouTubeCandidates } from './services/youtube';
+import { searchAppleMusic, searchAppleTerm } from './services/apple';
 
 interface CachedSearch {
   songs: Song[];
@@ -78,6 +78,14 @@ export async function searchSong(
   ));
   
   const scoredResults = scoreResults(mergedSongs, songTitle, artistName);
+
+  if (scoredResults.length > 0) {
+    await fillMissingLinks(scoredResults[0]);
+    applySearchFallbacks(scoredResults[0]);
+    console.log('Top result after gap-fill:',
+      `"${scoredResults[0].title}" by ${scoredResults[0].artist} [fallbacks: ${scoredResults[0].searchFallbacks?.join(', ') || 'none'}]`
+    );
+  }
   
   cacheSongs(cacheKey, scoredResults);
   
@@ -192,9 +200,10 @@ function mergeAndDeduplicate(songs: Song[]): Song[] {
 }
 
 function mergeSongUrls(target: Song, source: Song): void {
-  if (source.spotifyUrl) target.spotifyUrl = source.spotifyUrl;
-  if (source.appleMusicUrl) target.appleMusicUrl = source.appleMusicUrl;
-  if (source.youtubeMusicUrl) target.youtubeMusicUrl = source.youtubeMusicUrl;
+  // Keep the first link found; later matches are often remixes or live versions
+  if (source.spotifyUrl && !target.spotifyUrl) target.spotifyUrl = source.spotifyUrl;
+  if (source.appleMusicUrl && !target.appleMusicUrl) target.appleMusicUrl = source.appleMusicUrl;
+  if (source.youtubeMusicUrl && !target.youtubeMusicUrl) target.youtubeMusicUrl = source.youtubeMusicUrl;
   if (source.albumArt && !target.albumArt) target.albumArt = source.albumArt;
   if (source.album && !target.album) target.album = source.album;
   if (source.isrc && !target.isrc) target.isrc = source.isrc;
@@ -221,4 +230,122 @@ function scoreResults(songs: Song[], songTitle: string, artistName?: string): So
   });
 
   return withPlatformCount.map(item => item.song);
+}
+
+export function cleanTitle(title: string): string {
+  const cleaned = title
+    .replace(/\s*[([](feat\.?|ft\.?|featuring|with)\s[^)\]]*[)\]]/gi, '')
+    .replace(/\s*\[[^\]]*\]/g, '')
+    .replace(/\s*\([^)]*(remaster|version|edit|mono|stereo|deluxe)[^)]*\)/gi, '')
+    .replace(/\s+-\s+[^-]*(remaster|version|edit|mix|live|mono|stereo|single|radio|deluxe).*$/i, '')
+    .trim();
+  return cleaned || title;
+}
+
+export function primaryArtist(artist: string): string {
+  const first = artist.split(/\s*(?:,|&|\bfeat\.?\s|\bft\.?\s|\bfeaturing\s)\s*/i)[0].trim();
+  return first || artist;
+}
+
+// Prefers exact cleaned-title matches over substring ones so "Love" doesn't pick "Love Story"
+function pickBestMatch(candidates: Song[], target: Song): Song | undefined {
+  const targetTitle = normalizeForMerge(cleanTitle(target.title));
+  const targetArtist = normalizeForMerge(primaryArtist(target.artist));
+  if (!targetTitle) return undefined;
+
+  const artistOk = (candidate: Song) => {
+    const candidateArtist = normalizeForMerge(candidate.artist);
+    if (!candidateArtist || candidateArtist === 'unknown artist') return false;
+    return artistsMatch(candidate.artist, target.artist) ||
+      (!!targetArtist && candidateArtist.includes(targetArtist));
+  };
+
+  const withArtist = candidates.filter(artistOk);
+  const exact = withArtist.find(c => normalizeForMerge(cleanTitle(c.title)) === targetTitle);
+  if (exact) return exact;
+
+  return withArtist.find(c => {
+    const candidateTitle = normalizeForMerge(cleanTitle(c.title));
+    return !!candidateTitle && (candidateTitle.includes(targetTitle) || targetTitle.includes(candidateTitle));
+  });
+}
+
+async function fillMissingLinks(song: Song): Promise<void> {
+  const title = cleanTitle(song.title);
+  const artist = primaryArtist(song.artist);
+  const query = `${title} ${artist}`;
+  const tasks: Promise<void>[] = [];
+
+  if (!song.spotifyUrl) {
+    tasks.push((async () => {
+      let match = pickBestMatch(await searchSpotify(`track:"${title}" artist:"${artist}"`), song);
+      if (!match) match = pickBestMatch(await searchSpotify(query), song);
+      if (match) {
+        console.log(`Gap-fill: found Spotify link for "${song.title}"`);
+        mergeSongUrls(song, match);
+      }
+    })().catch(e => console.error('Spotify gap-fill error:', e)));
+  }
+
+  if (!song.appleMusicUrl) {
+    tasks.push((async () => {
+      const match = pickBestMatch(await searchAppleTerm(query), song);
+      if (match) {
+        console.log(`Gap-fill: found Apple Music link for "${song.title}"`);
+        mergeSongUrls(song, match);
+      }
+    })().catch(e => console.error('Apple Music gap-fill error:', e)));
+  }
+
+  if (!song.youtubeMusicUrl) {
+    tasks.push((async () => {
+      const match = pickBestMatch(await searchYouTubeCandidates(query), song);
+      if (match) {
+        console.log(`Gap-fill: found YouTube Music link for "${song.title}"`);
+        mergeSongUrls(song, match);
+      }
+    })().catch(e => console.error('YouTube Music gap-fill error:', e)));
+  }
+
+  await Promise.all(tasks);
+}
+
+function applySearchFallbacks(song: Song): void {
+  const q = encodeURIComponent(`${cleanTitle(song.title)} ${primaryArtist(song.artist)}`);
+  const fallbacks: MusicService[] = song.searchFallbacks ? [...song.searchFallbacks] : [];
+
+  if (!song.spotifyUrl) {
+    song.spotifyUrl = `https://open.spotify.com/search/${q}`;
+    fallbacks.push('spotify');
+  }
+  if (!song.appleMusicUrl) {
+    song.appleMusicUrl = `https://music.apple.com/us/search?term=${q}`;
+    fallbacks.push('apple');
+  }
+  if (!song.youtubeMusicUrl) {
+    song.youtubeMusicUrl = `https://music.youtube.com/search?q=${q}`;
+    fallbacks.push('youtube');
+  }
+
+  song.searchFallbacks = fallbacks.length > 0 ? fallbacks : undefined;
+}
+
+export function isRealLink(song: Song, service: MusicService): boolean {
+  return !song.searchFallbacks?.includes(service);
+}
+
+// Builds a shareable song from a pasted link, keeping the pasted platform's link
+export async function searchFromLinkedSong(linked: Song, service: Exclude<MusicService, 'all'>): Promise<Song> {
+  const results = await searchSong(cleanTitle(linked.title), primaryArtist(linked.artist));
+  const song: Song = { ...(pickBestMatch(results, linked) ?? linked) };
+
+  if (service === 'spotify') song.spotifyUrl = linked.spotifyUrl;
+  if (service === 'apple') song.appleMusicUrl = linked.appleMusicUrl;
+  if (service === 'youtube') song.youtubeMusicUrl = linked.youtubeMusicUrl;
+  song.searchFallbacks = song.searchFallbacks?.filter(s => s !== service);
+
+  await fillMissingLinks(song);
+  applySearchFallbacks(song);
+
+  return song;
 }

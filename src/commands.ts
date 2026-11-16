@@ -6,17 +6,17 @@ export const SHARE_MUSIC_COMMAND = {
   options: [
     {
       name: 'song',
-      description: 'The song title to search for',
+      description: 'Song title, or a Spotify / Apple Music / YouTube Music link',
       type: 3,
       required: true,
       min_length: 1,
-      max_length: 100
+      max_length: 200
     },
     {
       name: 'artist',
-      description: 'The artist name',
+      description: 'The artist name (not needed when pasting a link)',
       type: 3,
-      required: true,
+      required: false,
       min_length: 1,
       max_length: 100
     },

@@ -15,6 +15,12 @@ Returns all streaming platforms, or add service to just return a specific one
 /sharemusic song: [song title] artist: [artist name] service: spotify
 ```
 
+Or paste a Spotify, Apple Music, or YouTube Music link instead of a title
+
+```
+/sharemusic song: https://open.spotify.com/track/...
+```
+
 ## Tech Stack
 
 - Node.js with TypeScript

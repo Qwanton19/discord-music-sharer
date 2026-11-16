@@ -1,4 +1,5 @@
 import { Song, MusicService } from './types';
+import { isRealLink } from './music-search';
 
 const DEFAULT_COLOR = 0x5865F2;
 
@@ -26,7 +27,7 @@ export function buildSongEmbed(song: Song, username: string): { embeds: any[]; c
     buttons.push({
       type: 2,
       style: 5,
-      label: 'Spotify',
+      label: isRealLink(song, 'spotify') ? 'Spotify' : 'Search Spotify',
       url: song.spotifyUrl,
       emoji: { name: '🎵' }
     });
@@ -36,7 +37,7 @@ export function buildSongEmbed(song: Song, username: string): { embeds: any[]; c
     buttons.push({
       type: 2,
       style: 5,
-      label: 'YouTube Music',
+      label: isRealLink(song, 'youtube') ? 'YouTube Music' : 'Search YouTube Music',
       url: song.youtubeMusicUrl,
       emoji: { name: '📺' }
     });
@@ -46,7 +47,7 @@ export function buildSongEmbed(song: Song, username: string): { embeds: any[]; c
     buttons.push({
       type: 2,
       style: 5,
-      label: 'Apple Music',
+      label: isRealLink(song, 'apple') ? 'Apple Music' : 'Search Apple Music',
       url: song.appleMusicUrl,
       emoji: { name: '🍎' }
     });
@@ -99,9 +100,9 @@ export function buildServiceUnavailableMessage(song: Song, service: MusicService
   };
 
   const availableServices: string[] = [];
-  if (song.spotifyUrl) availableServices.push('Spotify');
-  if (song.youtubeMusicUrl) availableServices.push('YouTube Music');
-  if (song.appleMusicUrl) availableServices.push('Apple Music');
+  if (song.spotifyUrl && isRealLink(song, 'spotify')) availableServices.push('Spotify');
+  if (song.youtubeMusicUrl && isRealLink(song, 'youtube')) availableServices.push('YouTube Music');
+  if (song.appleMusicUrl && isRealLink(song, 'apple')) availableServices.push('Apple Music');
 
   if (availableServices.length === 0) {
     return {
