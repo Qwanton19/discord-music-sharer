@@ -107,7 +107,7 @@ async function handleShareMusic(interaction: any, username: string, res: any) {
     res.json({
       type: InteractionResponseType.ChannelMessageWithSource,
       data: {
-        content: '❌ Add an artist, or paste a Spotify, Apple Music, or YouTube Music song link.',
+        content: '❌ Add an artist, or paste a Spotify, Apple Music, YouTube Music, or Tidal song link.',
         flags: MessageFlags.Ephemeral
       }
     });
@@ -124,7 +124,7 @@ async function handleShareMusic(interaction: any, username: string, res: any) {
       const resolved = await resolveLink(songTitle);
       if (!resolved) {
         await replyEphemeral(appId, token, {
-          content: "❌ Couldn't read that link. Make sure it's a Spotify, Apple Music, or YouTube Music song link."
+          content: "❌ Couldn't read that link. Make sure it's a Spotify, Apple Music, YouTube Music, or Tidal song link."
         });
         return;
       }
@@ -222,6 +222,7 @@ function getServiceLink(song: Song, service: string): string | undefined {
     case 'spotify': return song.spotifyUrl;
     case 'apple': return song.appleMusicUrl;
     case 'youtube': return song.youtubeMusicUrl;
+    case 'tidal': return song.tidalUrl;
     default: return undefined;
   }
 }

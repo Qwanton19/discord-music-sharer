@@ -2,13 +2,14 @@ import { Song, MusicService } from './types';
 import { getSpotifyTrack } from './services/spotify';
 import { getAppleTrack } from './services/apple';
 import { getYouTubeSong } from './services/youtube';
+import { getTidalTrack } from './services/tidal';
 
 export interface ResolvedLink {
   song: Song;
   service: Exclude<MusicService, 'all'>;
 }
 
-const SHORT_LINK_HOSTS = ['spotify.link', 'spoti.fi', 'apple.co'];
+const SHORT_LINK_HOSTS = ['spotify.link', 'spoti.fi', 'apple.co', 'tidal.link'];
 
 function parseUrl(input: string): URL | null {
   const trimmed = input.trim();
@@ -62,6 +63,13 @@ export async function resolveLink(input: string): Promise<ResolvedLink | null> {
     if (!trackId) return null;
     const song = await getAppleTrack(trackId, country);
     return song ? { song, service: 'apple' } : null;
+  }
+
+  if (host === 'tidal.com' || host === 'listen.tidal.com') {
+    const trackId = url.pathname.match(/^(?:\/browse)?\/track\/(\d+)/)?.[1];
+    if (!trackId) return null;
+    const song = await getTidalTrack(trackId);
+    return song ? { song, service: 'tidal' } : null;
   }
 
   const videoId = getYouTubeVideoId(url);

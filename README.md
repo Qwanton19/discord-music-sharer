@@ -15,7 +15,7 @@ Returns all streaming platforms, or add service to just return a specific one
 /sharemusic song: [song title] artist: [artist name] service: spotify
 ```
 
-Or paste a Spotify, Apple Music, or YouTube Music link instead of a title
+Or paste a Spotify, Apple Music, YouTube Music, or Tidal link instead of a title
 
 ```
 /sharemusic song: https://open.spotify.com/track/...
@@ -27,6 +27,7 @@ Or paste a Spotify, Apple Music, or YouTube Music link instead of a title
 - Express.js for HTTP interactions
 - Spotify Web API
 - YouTube Music API (ytmusic-api)
+- TIDAL API (needs `TIDAL_CLIENT_ID` and `TIDAL_CLIENT_SECRET` from developer.tidal.com; without them Tidal falls back to a search link)
 - Hosted on Render with UptimeRobot for uptime monitoring
 
 ## How It Works

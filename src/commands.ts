@@ -1,12 +1,12 @@
 export const SHARE_MUSIC_COMMAND = {
   name: 'sharemusic',
-  description: 'Share a song with links to Spotify, YouTube Music, and Apple Music',
+  description: 'Share a song with links to Spotify, YouTube Music, Apple Music, and Tidal',
   integration_types: [0, 1],
   contexts: [0, 1, 2],
   options: [
     {
       name: 'song',
-      description: 'Song title, or a Spotify / Apple Music / YouTube Music link',
+      description: 'Song title, or a Spotify / Apple Music / YouTube Music / Tidal link',
       type: 3,
       required: true,
       min_length: 1,
@@ -28,7 +28,8 @@ export const SHARE_MUSIC_COMMAND = {
       choices: [
         { name: 'Spotify', value: 'spotify' },
         { name: 'YouTube Music', value: 'youtube' },
-        { name: 'Apple Music', value: 'apple' }
+        { name: 'Apple Music', value: 'apple' },
+        { name: 'Tidal', value: 'tidal' }
       ]
     }
   ]

@@ -2,6 +2,7 @@ import { Song, MusicService } from './types';
 import { searchSpotify } from './services/spotify';
 import { searchYouTubeMusic, searchYouTubeCandidates } from './services/youtube';
 import { searchAppleMusic, searchAppleTerm } from './services/apple';
+import { searchTidal, getTidalTrackByIsrc } from './services/tidal';
 
 interface CachedSearch {
   songs: Song[];
@@ -46,7 +47,7 @@ export async function searchSong(
 
   console.log(`Searching for "${query}"...`);
 
-  const [spotifyResults, ytResults, appleResults] = await Promise.all([
+  const [spotifyResults, ytResults, appleResults, tidalResults] = await Promise.all([
     searchSpotify(artistName ? `${songTitle} artist:${artistName}` : songTitle).catch(e => {
       console.error('Spotify search error:', e);
       return [];
@@ -58,15 +59,20 @@ export async function searchSong(
     searchAppleMusic(songTitle, artistName || '').catch(e => {
       console.error('Apple Music search error:', e);
       return [];
+    }),
+    searchTidal(artistName ? `${songTitle} ${artistName}` : songTitle).catch(e => {
+      console.error('Tidal search error:', e);
+      return [];
     })
   ]);
 
-  console.log(`Results: Spotify=${spotifyResults.length}, YouTube=${ytResults.length}, Apple=${appleResults.length}`);
+  console.log(`Results: Spotify=${spotifyResults.length}, YouTube=${ytResults.length}, Apple=${appleResults.length}, Tidal=${tidalResults.length}`);
   console.log('Spotify top results:', spotifyResults.slice(0, 3).map(s => `"${s.title}" by ${s.artist}`));
   console.log('YouTube top results:', ytResults.slice(0, 3).map(s => `"${s.title}" by ${s.artist}`));
   console.log('Apple top results:', appleResults.slice(0, 3).map(s => `"${s.title}" by ${s.artist}`));
+  console.log('Tidal top results:', tidalResults.slice(0, 3).map(s => `"${s.title}" by ${s.artist}`));
 
-  let songs = [...spotifyResults, ...ytResults, ...appleResults];
+  let songs = [...spotifyResults, ...ytResults, ...appleResults, ...tidalResults];
   
   console.log(`Total songs before merge: ${songs.length}`);
 
@@ -74,7 +80,7 @@ export async function searchSong(
   
   console.log(`Songs after merge: ${mergedSongs.length}`);
   console.log('Top merged results:', mergedSongs.slice(0, 3).map(s => 
-    `"${s.title}" by ${s.artist} [Spotify: ${!!s.spotifyUrl}, YT: ${!!s.youtubeMusicUrl}, Apple: ${!!s.appleMusicUrl}]`
+    `"${s.title}" by ${s.artist} [Spotify: ${!!s.spotifyUrl}, YT: ${!!s.youtubeMusicUrl}, Apple: ${!!s.appleMusicUrl}, Tidal: ${!!s.tidalUrl}]`
   ));
   
   const scoredResults = scoreResults(mergedSongs, songTitle, artistName);
@@ -204,6 +210,7 @@ function mergeSongUrls(target: Song, source: Song): void {
   if (source.spotifyUrl && !target.spotifyUrl) target.spotifyUrl = source.spotifyUrl;
   if (source.appleMusicUrl && !target.appleMusicUrl) target.appleMusicUrl = source.appleMusicUrl;
   if (source.youtubeMusicUrl && !target.youtubeMusicUrl) target.youtubeMusicUrl = source.youtubeMusicUrl;
+  if (source.tidalUrl && !target.tidalUrl) target.tidalUrl = source.tidalUrl;
   if (source.albumArt && !target.albumArt) target.albumArt = source.albumArt;
   if (source.album && !target.album) target.album = source.album;
   if (source.isrc && !target.isrc) target.isrc = source.isrc;
@@ -217,7 +224,7 @@ function scoreResults(songs: Song[], songTitle: string, artistName?: string): So
 
   const withPlatformCount = songs.map(song => ({
     song,
-    platforms: [song.spotifyUrl, song.youtubeMusicUrl, song.appleMusicUrl].filter(Boolean).length
+    platforms: [song.spotifyUrl, song.youtubeMusicUrl, song.appleMusicUrl, song.tidalUrl].filter(Boolean).length
   }));
 
   withPlatformCount.sort((a, b) => {
@@ -307,6 +314,18 @@ async function fillMissingLinks(song: Song): Promise<void> {
     })().catch(e => console.error('YouTube Music gap-fill error:', e)));
   }
 
+  if (!song.tidalUrl) {
+    tasks.push((async () => {
+      // ISRC is exact; text search can land on remixes or covers
+      let match = song.isrc ? await getTidalTrackByIsrc(song.isrc) ?? undefined : undefined;
+      if (!match) match = pickBestMatch(await searchTidal(query), song);
+      if (match) {
+        console.log(`Gap-fill: found Tidal link for "${song.title}"`);
+        mergeSongUrls(song, match);
+      }
+    })().catch(e => console.error('Tidal gap-fill error:', e)));
+  }
+
   await Promise.all(tasks);
 }
 
@@ -326,6 +345,10 @@ function applySearchFallbacks(song: Song): void {
     song.youtubeMusicUrl = `https://music.youtube.com/search?q=${q}`;
     fallbacks.push('youtube');
   }
+  if (!song.tidalUrl) {
+    song.tidalUrl = `https://tidal.com/search?q=${q}`;
+    fallbacks.push('tidal');
+  }
 
   song.searchFallbacks = fallbacks.length > 0 ? fallbacks : undefined;
 }
@@ -342,6 +365,7 @@ export async function searchFromLinkedSong(linked: Song, service: Exclude<MusicS
   if (service === 'spotify') song.spotifyUrl = linked.spotifyUrl;
   if (service === 'apple') song.appleMusicUrl = linked.appleMusicUrl;
   if (service === 'youtube') song.youtubeMusicUrl = linked.youtubeMusicUrl;
+  if (service === 'tidal') song.tidalUrl = linked.tidalUrl;
   song.searchFallbacks = song.searchFallbacks?.filter(s => s !== service);
 
   await fillMissingLinks(song);

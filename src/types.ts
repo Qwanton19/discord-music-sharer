@@ -1,4 +1,4 @@
-export type MusicService = 'spotify' | 'youtube' | 'apple' | 'all';
+export type MusicService = 'spotify' | 'youtube' | 'apple' | 'tidal' | 'all';
 
 export interface Song {
   title: string;
@@ -9,5 +9,6 @@ export interface Song {
   spotifyUrl?: string;
   youtubeMusicUrl?: string;
   appleMusicUrl?: string;
+  tidalUrl?: string;
   searchFallbacks?: MusicService[];
 }

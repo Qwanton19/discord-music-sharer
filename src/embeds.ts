@@ -53,6 +53,16 @@ export function buildSongEmbed(song: Song, username: string): { embeds: any[]; c
     });
   }
 
+  if (song.tidalUrl) {
+    buttons.push({
+      type: 2,
+      style: 5,
+      label: isRealLink(song, 'tidal') ? 'Tidal' : 'Search Tidal',
+      url: song.tidalUrl,
+      emoji: { name: '🌊' }
+    });
+  }
+
   const components = buttons.length > 0
     ? [{ type: 1, components: buttons.slice(0, 5) }]
     : [];
@@ -96,6 +106,7 @@ export function buildServiceUnavailableMessage(song: Song, service: MusicService
     spotify: 'Spotify',
     apple: 'Apple Music',
     youtube: 'YouTube Music',
+    tidal: 'Tidal',
     all: 'Music'
   };
 
@@ -103,6 +114,7 @@ export function buildServiceUnavailableMessage(song: Song, service: MusicService
   if (song.spotifyUrl && isRealLink(song, 'spotify')) availableServices.push('Spotify');
   if (song.youtubeMusicUrl && isRealLink(song, 'youtube')) availableServices.push('YouTube Music');
   if (song.appleMusicUrl && isRealLink(song, 'apple')) availableServices.push('Apple Music');
+  if (song.tidalUrl && isRealLink(song, 'tidal')) availableServices.push('Tidal');
 
   if (availableServices.length === 0) {
     return {
